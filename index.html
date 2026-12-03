@@ -129,7 +129,7 @@
     threshold:1.2, minStepMs:260,
     heading:null, hx:0, hy:0, axis:0, gotOrientation:false,
     rawPos:{x:0,y:0}, snapPos:{x:0,y:0}, rawPath:[{x:0,y:0}], snapPath:[{x:0,y:0}],
-    log:[], spark:[], sampleTimes:[], gotMotion:false, wakeLock:null
+    log:[], headings:[], spark:[], sampleTimes:[], gotMotion:false, wakeLock:null
   };
 
   try {
@@ -189,6 +189,7 @@
     const srad = snapped * Math.PI / 180;
     S.snapPos = {x:S.snapPos.x + S.stride*Math.sin(srad), y:S.snapPos.y - S.stride*Math.cos(srad)};
     S.rawPath.push({...S.rawPos}); S.snapPath.push({...S.snapPos});
+    S.headings.push(h);
     S.log.push({t:Math.round(t), step:S.steps, heading:S.heading == null ? "" : h.toFixed(1), snapped:snapped.toFixed(0),
       x:S.rawPos.x.toFixed(2), y:S.rawPos.y.toFixed(2), sx:S.snapPos.x.toFixed(2), sy:S.snapPos.y.toFixed(2)});
     if (navigator.vibrate) { try { navigator.vibrate(15); } catch(_){} }
@@ -255,7 +256,21 @@
 
   function reset(){
     S.steps = 0; S.rawPos = {x:0,y:0}; S.snapPos = {x:0,y:0};
-    S.rawPath = [{x:0,y:0}]; S.snapPath = [{x:0,y:0}]; S.log = [];
+    S.rawPath = [{x:0,y:0}]; S.snapPath = [{x:0,y:0}]; S.log = []; S.headings = [];
+    render();
+  }
+
+  // Redraw the whole walk with the current stride and aisle direction
+  function rebuild(){
+    let r = {x:0,y:0}, q = {x:0,y:0};
+    S.rawPath = [{x:0,y:0}]; S.snapPath = [{x:0,y:0}];
+    S.headings.forEach(h => {
+      const rad = h*Math.PI/180, sn = norm(S.axis + Math.round((h - S.axis)/90)*90), srad = sn*Math.PI/180;
+      r = {x:r.x + S.stride*Math.sin(rad), y:r.y - S.stride*Math.cos(rad)};
+      q = {x:q.x + S.stride*Math.sin(srad), y:q.y - S.stride*Math.cos(srad)};
+      S.rawPath.push(r); S.snapPath.push(q);
+    });
+    S.rawPos = {...r}; S.snapPos = {...q};
     render();
   }
 
@@ -278,12 +293,13 @@
     try { localStorage.setItem("atlas_stride", String(st)); } catch(_){}
     showStride(true);
     status(`Stride set to ${st.toFixed(2)} m from ${S.steps} steps over ${d} m.`);
-    render();
+    rebuild();
   });
   $("axisBtn").addEventListener("click", () => {
     if (S.heading == null){ status("No compass reading yet. Tap Start first.", true); return; }
     S.axis = S.heading;
     $("axisOut").textContent = `Aisle direction: ${Math.round(S.axis)}°. Snapping rounds every step to the nearest of 4 aisle directions.`;
+    rebuild();
   });
 
   // ---------- CSV ----------
