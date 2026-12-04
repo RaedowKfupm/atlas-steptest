@@ -59,7 +59,7 @@
 </head>
 <body>
 <main>
-  <header><b>ATLAS</b><span>Step tracking test · v2 (gyro)</span></header>
+  <header><b>ATLAS</b><span>Step tracking test · v3 (gyro + GPS)</span></header>
 
   <section class="card" aria-live="polite">
     <div class="hero">
@@ -135,6 +135,30 @@
       <tbody id="resBody"></tbody>
     </table>
     <p class="hint" style="margin-top:8px" id="axisOut">Aisle direction not set yet: snapping uses north/east/south/west.</p>
+  </section>
+
+  <section class="card">
+    <h2>Test 11: GPS indoors</h2>
+    <p class="hint">Shows what the phone's GPS reports inside the building. The accuracy radius is the key number: the phone is saying "you're here, give or take this many metres". Walk to different spots (middle of the hall, near a door, near a window) and mark each one.</p>
+    <div class="row"><button id="gpsBtn">Start GPS</button><button id="gpsMarkBtn">Mark this spot</button></div>
+    <div class="stats" style="margin-top:12px">
+      <div class="stat"><b id="gAcc">–</b><span>accuracy radius</span></div>
+      <div class="stat"><b id="gAge">–</b><span>last fix age</span></div>
+      <div class="stat"><b id="gN">0</b><span>fixes received</span></div>
+      <div class="stat"><b id="gBest">–</b><span>best accuracy</span></div>
+      <div class="stat"><b id="gMed">–</b><span>median accuracy</span></div>
+      <div class="stat"><b id="gMove">–</b><span>moved since first fix</span></div>
+    </div>
+    <p class="result" id="gPos">Position: –</p>
+    <p class="hint" id="gStatus">Not started.</p>
+    <table class="res" aria-label="Marked GPS spots"><thead><tr><th>Spot</th><th>Accuracy</th><th>Lat, Lng</th></tr></thead><tbody id="gMarks"></tbody></table>
+    <button id="gpsCsvBtn" style="margin-top:10px">Download GPS CSV</button>
+  </section>
+
+  <section class="card">
+    <h2>Test 12: Leaving the page</h2>
+    <p class="hint">Lock the screen or switch apps while tracking, walk a few steps, then come back. The page records how long it was hidden. Steps taken while hidden are not counted: that's the browser limit we need to design around.</p>
+    <div class="stats"><div class="stat"><b id="awayLast">–</b><span>last time away</span></div><div class="stat"><b id="awayN">0</b><span>times away</span></div><div class="stat"><b id="awayRadius">–</b><span>could have walked up to</span></div></div>
   </section>
 
   <section class="card">
@@ -482,6 +506,76 @@
   }
   render();
   requestAnimationFrame(frame);
+
+  // ---------- GPS (Test 11) ----------
+  const G = { watch:null, fixes:[], first:null, last:null, marks:[] };
+  const R = 6371000;
+  function metresBetween(a, b){
+    const toR = d => d * Math.PI / 180;
+    const dLat = toR(b.lat - a.lat), dLng = toR(b.lng - a.lng);
+    const h = Math.sin(dLat/2)**2 + Math.cos(toR(a.lat))*Math.cos(toR(b.lat))*Math.sin(dLng/2)**2;
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+  function median(xs){ const a = xs.slice().sort((x,y)=>x-y); const m = a.length >> 1; return a.length % 2 ? a[m] : (a[m-1]+a[m])/2; }
+  function gpsStatus(msg, err=false){ const el=$("gStatus"); el.textContent = msg; el.style.color = err ? "var(--pinkText)" : ""; el.style.fontWeight = err ? "600" : ""; }
+  $("gpsBtn").addEventListener("click", () => {
+    if (G.watch !== null){ navigator.geolocation.clearWatch(G.watch); G.watch = null; $("gpsBtn").textContent = "Start GPS"; gpsStatus("Stopped."); return; }
+    if (!("geolocation" in navigator)){ gpsStatus("This browser has no GPS access.", true); return; }
+    gpsStatus("Waiting for the first fix. Allow location access if asked; indoors this can take a while.");
+    G.watch = navigator.geolocation.watchPosition(pos => {
+      const f = { t: Date.now(), lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy };
+      G.fixes.push(f); G.last = f; if (!G.first) G.first = f;
+      gpsStatus("Receiving fixes.");
+      renderGps();
+    }, err => {
+      const msgs = {1:"Location access was denied. Allow it in the browser's site settings and reload.", 2:"No position available here (no GPS signal).", 3:"Timed out waiting for a position. Indoors this is common: try near a door or window."};
+      gpsStatus(msgs[err.code] || err.message, true);
+    }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+    $("gpsBtn").textContent = "Stop GPS";
+  });
+  $("gpsMarkBtn").addEventListener("click", () => {
+    if (!G.last){ gpsStatus("No GPS fix yet. Tap Start GPS first.", true); return; }
+    const name = prompt("Name this spot (for example: hall centre, east door, window)", `Spot ${G.marks.length + 1}`);
+    if (name === null) return;
+    G.marks.push({ name, ...G.last });
+    renderGps();
+  });
+  $("gpsCsvBtn").addEventListener("click", () => {
+    if (!G.fixes.length){ gpsStatus("No GPS fixes recorded yet.", true); return; }
+    const rows = ["type,name,time_ms,lat,lng,accuracy_m"]
+      .concat(G.fixes.map(f => ["fix","",f.t,f.lat.toFixed(7),f.lng.toFixed(7),f.acc.toFixed(1)].join(",")))
+      .concat(G.marks.map(m => ["mark",'"'+m.name.replace(/"/g,'""')+'"',m.t,m.lat.toFixed(7),m.lng.toFixed(7),m.acc.toFixed(1)].join(",")));
+    const blob = new Blob([rows.join("\n") + "\n"], {type:"text/csv"});
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+    a.download = `atlas-gps-${new Date().toISOString().slice(0,19).replace(/[:T]/g,"-")}.csv`;
+    document.body.appendChild(a); a.click(); a.remove();
+  });
+  function renderGps(){
+    const f = G.last; if (!f) return;
+    const accs = G.fixes.map(x => x.acc);
+    $("gAcc").textContent = Math.round(f.acc) + " m";
+    $("gN").textContent = String(G.fixes.length);
+    $("gBest").textContent = Math.round(Math.min(...accs)) + " m";
+    $("gMed").textContent = Math.round(median(accs)) + " m";
+    $("gMove").textContent = fmt1(metresBetween(G.first, f)) + " m";
+    $("gPos").textContent = `Position: ${f.lat.toFixed(6)}, ${f.lng.toFixed(6)}`;
+    $("gMarks").innerHTML = G.marks.map(m => `<tr><td></td><td>${Math.round(m.acc)} m</td><td>${m.lat.toFixed(6)}, ${m.lng.toFixed(6)}</td></tr>`).join("");
+    [...$("gMarks").querySelectorAll("td:first-child")].forEach((td, i) => { td.textContent = G.marks[i].name; });
+  }
+  setInterval(() => { if (G.last) $("gAge").textContent = Math.round((Date.now() - G.last.t) / 1000) + " s"; }, 1000);
+
+  // ---------- leaving the page (Test 12) ----------
+  const A = { hiddenAt:null, n:0 };
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden"){ A.hiddenAt = Date.now(); return; }
+    if (A.hiddenAt !== null){
+      const secs = (Date.now() - A.hiddenAt) / 1000; A.hiddenAt = null; A.n++;
+      $("awayLast").textContent = Math.round(secs) + " s";
+      $("awayN").textContent = String(A.n);
+      $("awayRadius").textContent = Math.round(secs * 1.2) + " m";
+      if (S.running && secs > 3) status(`The page was hidden for ${Math.round(secs)} s. Steps in that time were not counted; in the app this is when we'd ask you to scan the nearest QR.`);
+    }
+  });
 
   // test hook (used only for automated checks)
   window.__atlasStepTest = { S, onMotion, setCompass, render, reset };

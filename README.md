@@ -13,3 +13,7 @@ Open on a phone in Safari or Chrome: https://raedowkfupm.github.io/atlas-steptes
 - Records three direction sources on every walk: **compass**, **gyro** (rotation rate projected on the vertical axis, ignores magnets, drifts slowly) and **combined** (gyro for turns; compass slowly corrects drift and is ignored when it disagrees by more than 35°).
 - Live "compass vs gyro" difference (a magnetic disturbance indicator) and a results table comparing end-to-start gaps for all three sources.
 - Gyro sign is auto-checked against the compass during the first turns (browsers differ); a manual "Flip gyro direction" button is the fallback.
+
+## v3 (4 Dec 2026): GPS readout and leaving-the-page test
+- Test 11: browser GPS (watchPosition, high accuracy) showing accuracy radius, fix age, count, best/median accuracy, distance moved since first fix; "Mark this spot" saves named readings; GPS CSV export.
+- Test 12: records how long the page was hidden (screen locked / other app) and the distance a person could have walked in that time (1.2 m/s).
