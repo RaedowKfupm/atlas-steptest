@@ -59,7 +59,7 @@
 </head>
 <body>
 <main>
-  <header><b>ATLAS</b><span>Step tracking test · v3 (gyro + GPS)</span></header>
+  <header><b>ATLAS</b><span>Step tracking test · v4 (estimator)</span></header>
 
   <section class="card" aria-live="polite">
     <div class="hero">
@@ -162,6 +162,40 @@
   </section>
 
   <section class="card">
+    <h2>Test 13: Estimator without a map</h2>
+    <p class="hint">Combines steps, stride, direction and GPS into one position, with <b>no snapping</b>, and measures its error every time you stand on a mark. Four combinations run side by side on the same walk.</p>
+    <ol>
+      <li>Choose the course and mark its points on the floor (court corners work: they're exact).</li>
+      <li>Tap <b>Start tracking</b> at the top. For the GPS row, also tap <b>Start GPS</b> in Test 11 and wait for the radius to settle.</li>
+      <li>Stand on mark A facing mark B, tap <b>Set direction</b>, then <b>Start recording</b>.</li>
+      <li>Tap <b>I'm at A</b> to set the start. Walk the course; tap the mark's button each time you stand on one.</li>
+    </ol>
+    <label for="course">Course</label>
+    <select id="course" style="font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:#fff;width:100%;margin:4px 0 10px">
+      <option value="court">Volleyball court 18 × 9 m (corners A → B → C → D, turning right)</option>
+      <option value="corridor">Corridor out and back: A, then B 20 m ahead</option>
+      <option value="custom">Custom marks</option>
+    </select>
+    <textarea id="customMarks" rows="4" style="display:none;width:100%;font:14px/1.4 ui-monospace,monospace;padding:8px;border-radius:10px;border:1px solid var(--line);margin-bottom:10px" aria-label="Custom marks, one per line: name, metres ahead, metres to the right">A, 0, 0
+B, 20, 0
+C, 20, 6</textarea>
+    <div class="row" style="margin-bottom:8px">
+      <button id="eAxisBtn">Set direction (facing A → B)</button>
+      <button id="eRecBtn">Start recording</button>
+    </div>
+    <label style="display:flex;gap:8px;align-items:center;margin:6px 0 10px"><input type="checkbox" id="eAnchorMode" style="width:22px;height:22px"> Every mark also resets the position (tests anchors). Off: only the first tap resets, later taps just measure drift.</label>
+    <div class="row" id="eMarkBtns" style="margin-bottom:10px"></div>
+    <canvas id="eCanvas" height="320" aria-label="Estimated paths and marks"></canvas>
+    <div class="legend" id="eLegend"></div>
+    <table class="res" aria-label="Error at marks by combination">
+      <thead><tr><th>Combination</th><th>Last</th><th>Mean</th><th>Max</th><th>Now ±</th></tr></thead>
+      <tbody id="eBody"></tbody>
+    </table>
+    <p class="hint" id="eStatus" style="margin-top:8px">Not started.</p>
+    <div class="row"><button id="eCsvBtn">Download results CSV</button><button id="eRawBtn">Download raw recording</button><button id="eResetBtn">Clear test</button></div>
+  </section>
+
+  <section class="card">
     <h2>Save the results</h2>
     <p class="hint">Downloads every detected step with all three headings and positions, so you can compare runs.</p>
     <button id="csvBtn">Download CSV</button>
@@ -218,6 +252,7 @@
     if (!a || a.x == null) return;
     S.gotMotion = true;
     const t = performance.now();
+    if (REC.on){ const r0 = e.rotationRate || {}; REC.rows.push({t:Math.round(t), k:"m", ax:+a.x.toFixed(3), ay:+a.y.toFixed(3), az:+a.z.toFixed(3), ra:r0.alpha==null?null:+r0.alpha.toFixed(2), rb:r0.beta==null?null:+r0.beta.toFixed(2), rg:r0.gamma==null?null:+r0.gamma.toFixed(2)}); }
     S.sampleTimes.push(t); if (S.sampleTimes.length > 60) S.sampleTimes.shift();
     const mag = Math.hypot(a.x, a.y, a.z);
     if (S.fast === null){ S.fast = mag; S.slow = mag; S.lastT = t; S.grav = {x:a.x, y:a.y, z:a.z}; return; }
@@ -298,6 +333,7 @@
     MODES.forEach(m => { const v = headingOf(m); h[m] = v == null ? (S.hC != null ? S.hC : 0) : v; });
     S.stepH.push(h);
     MODES.forEach(m => advance(m, h[m]));
+    estimatorStep(h);
     S.log.push({t:Math.round(t), step:S.steps, c:h.c.toFixed(1), g:h.g.toFixed(1), f:h.f.toFixed(1),
       fx:S.raw.f.pos.x.toFixed(2), fy:S.raw.f.pos.y.toFixed(2), fsx:S.snap.f.pos.x.toFixed(2), fsy:S.snap.f.pos.y.toFixed(2)});
     if (navigator.vibrate) { try { navigator.vibrate(15); } catch(_){} }
@@ -314,6 +350,7 @@
   function setCompass(deg){
     if (deg == null || isNaN(deg)) return;
     S.gotCompass = true;
+    if (REC.on) REC.rows.push({t:Math.round(performance.now()), k:"c", h:+deg.toFixed(1)});
     const r = deg * Math.PI / 180;
     S.cx += 0.25 * (Math.sin(r) - S.cx);
     S.cy += 0.25 * (Math.cos(r) - S.cy);
@@ -525,6 +562,8 @@
     G.watch = navigator.geolocation.watchPosition(pos => {
       const f = { t: Date.now(), lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy };
       G.fixes.push(f); G.last = f; if (!G.first) G.first = f;
+      if (REC.on) REC.rows.push({t:Math.round(performance.now()), k:"g", lat:f.lat, lng:f.lng, acc:+f.acc.toFixed(1)});
+      estimatorGps(f);
       gpsStatus("Receiving fixes.");
       renderGps();
     }, err => {
@@ -573,12 +612,183 @@
       $("awayLast").textContent = Math.round(secs) + " s";
       $("awayN").textContent = String(A.n);
       $("awayRadius").textContent = Math.round(secs * 1.2) + " m";
+      estimatorAway(secs);
+      if (REC.on) REC.rows.push({t:Math.round(performance.now()), k:"away", s:+secs.toFixed(1)});
       if (S.running && secs > 3) status(`The page was hidden for ${Math.round(secs)} s. Steps in that time were not counted; in the app this is when we'd ask you to scan the nearest QR.`);
     }
   });
 
+  // ---------- Test 13: estimator without a map ----------
+  // Local frame: x = metres ahead along A -> B (the direction set by "Set direction"), y = metres to the right.
+  const REC = { on:false, rows:[] };
+  const VARIANTS = [
+    {id:"c",  name:"Steps + compass",  head:"c", gps:false, color:"#A8A7A7"},
+    {id:"g",  name:"Steps + gyro",     head:"g", gps:false, color:"#2F6FB3"},
+    {id:"f",  name:"Steps + combined", head:"f", gps:false, color:"#E8175D"},
+    {id:"fg", name:"Combined + GPS",   head:"f", gps:true,  color:"#363636"},
+  ];
+  const SIGMA_PER_M = 0.06;           // uncertainty grows ~6% of distance walked
+  const GPS_MAX_ACC = 20;             // ignore GPS fixes with a larger radius
+  const E = { marks:[], anchored:false, axisSet:false, axis:{c:0,g:0,f:0}, v:{}, events:[], gpsOrigin:null, lastGpsLocal:null };
+  function eClearVariants(){ VARIANTS.forEach(v => { E.v[v.id] = {pos:null, sigma:null, paths:[], errs:[], last:null}; }); }
+  eClearVariants();
+
+  function parseMarks(){
+    const c = $("course").value;
+    if (c === "court") return [{n:"A",x:0,y:0},{n:"B",x:18,y:0},{n:"C",x:18,y:9},{n:"D",x:0,y:9}];
+    if (c === "corridor") return [{n:"A",x:0,y:0},{n:"B",x:20,y:0}];
+    return $("customMarks").value.split("\n").map(l => l.split(",").map(x => x.trim())).filter(p => p.length >= 3 && p[0] && !isNaN(+p[1]) && !isNaN(+p[2])).map(p => ({n:p[0], x:+p[1], y:+p[2]}));
+  }
+  function eStatus(msg, err=false){ const el=$("eStatus"); el.textContent=msg; el.style.color = err ? "var(--pinkText)" : ""; el.style.fontWeight = err ? "600" : ""; }
+  function buildMarkButtons(){
+    E.marks = parseMarks();
+    $("eMarkBtns").innerHTML = "";
+    E.marks.forEach(m => { const b = document.createElement("button"); b.textContent = "I'm at " + m.n; b.addEventListener("click", () => markTap(m)); $("eMarkBtns").appendChild(b); });
+    renderE();
+  }
+  $("course").addEventListener("change", () => { $("customMarks").style.display = $("course").value === "custom" ? "block" : "none"; buildMarkButtons(); });
+  $("customMarks").addEventListener("input", buildMarkButtons);
+
+  function localStep(v, h){
+    const rel = (h - E.axis[v.head]) * Math.PI / 180;
+    const p = E.v[v.id];
+    p.pos = {x:p.pos.x + S.stride*Math.cos(rel), y:p.pos.y + S.stride*Math.sin(rel)};
+    p.sigma += SIGMA_PER_M * S.stride;
+    p.paths[p.paths.length-1].push({...p.pos});
+  }
+  function estimatorStep(h){
+    if (!E.anchored) return;
+    VARIANTS.forEach(v => localStep(v, h[v.head]));
+    renderE();
+  }
+
+  // GPS lat/lng -> local metres, using the GPS position and compass direction captured at the first anchor
+  function gpsToLocal(f){
+    const o = E.gpsOrigin; if (!o) return null;
+    const north = (f.lat - o.lat) * 111320, east = (f.lng - o.lng) * 111320 * Math.cos(o.lat * Math.PI / 180);
+    const bearing = Math.atan2(east, north), dist = Math.hypot(east, north);
+    const rel = bearing - E.axis.c * Math.PI / 180;
+    return {x:o.mx + dist*Math.cos(rel), y:o.my + dist*Math.sin(rel)};
+  }
+  function recentGps(){
+    // accuracy-weighted average of the last 10 s of good fixes
+    const now = Date.now(), fx = G.fixes.filter(f => now - f.t < 10000 && f.acc <= GPS_MAX_ACC);
+    if (!fx.length) return null;
+    let w = 0, lat = 0, lng = 0; fx.forEach(f => { const k = 1/(f.acc*f.acc); w += k; lat += k*f.lat; lng += k*f.lng; });
+    return {lat:lat/w, lng:lng/w, acc:Math.min(...fx.map(f => f.acc))};
+  }
+  function estimatorGps(f){
+    if (!E.anchored || !E.gpsOrigin || f.acc > GPS_MAX_ACC) return;
+    const g = gpsToLocal(f); E.lastGpsLocal = {...g, acc:f.acc};
+    VARIANTS.filter(v => v.gps).forEach(v => {
+      const p = E.v[v.id]; const s2 = p.sigma*p.sigma, r2 = f.acc*f.acc, k = s2 / (s2 + r2);
+      p.pos = {x:p.pos.x + k*(g.x - p.pos.x), y:p.pos.y + k*(g.y - p.pos.y)};
+      p.sigma = Math.sqrt((1 - k) * s2);
+      p.paths[p.paths.length-1].push({...p.pos});
+    });
+    renderE();
+  }
+  function estimatorAway(secs){
+    if (!E.anchored) return;
+    VARIANTS.forEach(v => { E.v[v.id].sigma += 1.2 * secs; });
+    eStatus(`Page was hidden ${Math.round(secs)} s: steps in that time are lost, uncertainty grew by ${Math.round(1.2*secs)} m.`);
+    renderE();
+  }
+
+  function markTap(m){
+    if (!S.running){ eStatus("Tap Start tracking at the top first.", true); return; }
+    if (!E.axisSet){ eStatus("Stand on A facing B and tap Set direction first.", true); return; }
+    const t = Math.round(performance.now());
+    const anchorNow = !E.anchored || $("eAnchorMode").checked;
+    VARIANTS.forEach(v => {
+      const p = E.v[v.id];
+      if (E.anchored){
+        const err = Math.hypot(p.pos.x - m.x, p.pos.y - m.y);
+        p.errs.push(err); p.last = err;
+        E.events.push({t, mark:m.n, variant:v.name, err, sigma:p.sigma, gpsAcc:G.last ? G.last.acc : "", reset:anchorNow});
+      }
+      if (anchorNow){ p.pos = {x:m.x, y:m.y}; p.sigma = 0.5; p.paths.push([{...p.pos}]); }
+    });
+    if (REC.on) REC.rows.push({t, k:"mark", n:m.n, x:m.x, y:m.y, reset:anchorNow});
+    if (!E.anchored){
+      E.anchored = true;
+      const g = recentGps();
+      if (g) E.gpsOrigin = {lat:g.lat, lng:g.lng, mx:m.x, my:m.y};
+      eStatus(`Start set at ${m.n}. ` + (g ? `GPS origin set (±${Math.round(g.acc)} m).` : "No good GPS fix yet: the GPS row will behave like Combined until one arrives at a later anchor.") + " Walk to the next mark.");
+    } else {
+      if (anchorNow && !E.gpsOrigin){ const g = recentGps(); if (g) E.gpsOrigin = {lat:g.lat, lng:g.lng, mx:m.x, my:m.y}; }
+      const f = E.v.f.last;
+      eStatus(`At ${m.n}: combined error ${f.toFixed(1)} m` + (anchorNow ? " (position reset to the mark)." : " (measured only, not reset)."));
+    }
+    renderE();
+  }
+
+  $("eAxisBtn").addEventListener("click", () => {
+    if (S.hC == null && S.hG == null){ eStatus("No direction reading yet. Tap Start tracking first.", true); return; }
+    MODES.forEach(m => { const v = headingOf(m); E.axis[m] = v == null ? (S.hC || 0) : v; });
+    E.axisSet = true;
+    if (REC.on) REC.rows.push({t:Math.round(performance.now()), k:"axis", c:E.axis.c, g:E.axis.g, f:E.axis.f});
+    eStatus(`Direction set (compass ${fmtH(E.axis.c)}). Now tap I'm at ${E.marks[0] ? E.marks[0].n : "A"}.`);
+  });
+  $("eRecBtn").addEventListener("click", () => {
+    REC.on = !REC.on;
+    if (REC.on){ REC.rows = [{t:Math.round(performance.now()), k:"meta", stride:S.stride, threshold:S.threshold, course:$("course").value, marks:E.marks, ua:navigator.userAgent}]; }
+    $("eRecBtn").textContent = REC.on ? "Stop recording" : "Start recording";
+    eStatus(REC.on ? "Recording every sensor reading." : `Recording stopped: ${REC.rows.length} readings. Download it below.`);
+  });
+  $("eResetBtn").addEventListener("click", () => {
+    E.anchored = false; E.events = []; E.gpsOrigin = null; E.lastGpsLocal = null; eClearVariants(); renderE(); eStatus("Cleared. Tap I'm at A to start again.");
+  });
+  function download(name, text, type){
+    const blob = new Blob([text], {type}); const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  }
+  const stamp = () => new Date().toISOString().slice(0,19).replace(/[:T]/g,"-");
+  $("eCsvBtn").addEventListener("click", () => {
+    if (!E.events.length){ eStatus("No marks measured yet.", true); return; }
+    const rows = ["time_ms,mark,combination,error_m,uncertainty_m,gps_accuracy_m,reset"].concat(E.events.map(e => [e.t, e.mark, `"${e.variant}"`, e.err.toFixed(2), e.sigma.toFixed(2), e.gpsAcc === "" ? "" : (+e.gpsAcc).toFixed(1), e.reset].join(",")));
+    download(`atlas-estimator-${stamp()}.csv`, rows.join("\n") + "\n", "text/csv");
+  });
+  $("eRawBtn").addEventListener("click", () => {
+    if (REC.rows.length < 2){ eStatus("Nothing recorded yet. Tap Start recording before walking.", true); return; }
+    download(`atlas-raw-${stamp()}.jsonl`, REC.rows.map(r => JSON.stringify(r)).join("\n") + "\n", "application/x-ndjson");
+  });
+
+  function renderE(){
+    const {ctx, w, h} = sizeCanvas($("eCanvas"));
+    ctx.clearRect(0,0,w,h);
+    const pts = E.marks.map(m => ({x:m.x, y:m.y}));
+    VARIANTS.forEach(v => E.v[v.id].paths.forEach(path => path.forEach(p => pts.push(p))));
+    let minX=-2,maxX=2,minY=-2,maxY=2;
+    pts.forEach(p => { minX=Math.min(minX,p.x); maxX=Math.max(maxX,p.x); minY=Math.min(minY,p.y); maxY=Math.max(maxY,p.y); });
+    const pad = 28, sc = Math.min((w-2*pad)/(maxX-minX), (h-2*pad)/(maxY-minY));
+    const ox = (w - (maxX-minX)*sc)/2 - minX*sc, oy = (h - (maxY-minY)*sc)/2 - minY*sc;
+    const X = p => ox + p.x*sc, Y = p => oy + p.y*sc;
+    ctx.font = "12px system-ui";
+    // marks
+    E.marks.forEach(m => { ctx.fillStyle = "#ECEBE9"; ctx.strokeStyle = "#363636"; ctx.lineWidth = 1.5; ctx.fillRect(X(m)-6, Y(m)-6, 12, 12); ctx.strokeRect(X(m)-6, Y(m)-6, 12, 12); ctx.fillStyle = "#363636"; ctx.fillText(m.n, X(m)+9, Y(m)-8); });
+    // paths
+    VARIANTS.forEach(v => { ctx.strokeStyle = v.color; ctx.lineWidth = v.id === "f" || v.id === "fg" ? 2.5 : 1.5; ctx.setLineDash(v.id === "fg" ? [6,4] : []);
+      E.v[v.id].paths.forEach(path => { ctx.beginPath(); path.forEach((p,i) => i ? ctx.lineTo(X(p),Y(p)) : ctx.moveTo(X(p),Y(p))); ctx.stroke(); }); });
+    ctx.setLineDash([]);
+    // GPS fix and estimate with uncertainty
+    if (E.lastGpsLocal){ ctx.strokeStyle = "#77706f"; ctx.lineWidth = 1; ctx.setLineDash([3,3]); ctx.beginPath(); ctx.arc(X(E.lastGpsLocal), Y(E.lastGpsLocal), Math.max(3, E.lastGpsLocal.acc*sc), 0, Math.PI*2); ctx.stroke(); ctx.setLineDash([]); }
+    const best = E.v.fg;
+    if (best.pos){ ctx.fillStyle = "rgba(232,23,93,0.12)"; ctx.beginPath(); ctx.arc(X(best.pos), Y(best.pos), Math.max(4, best.sigma*sc), 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = "#E8175D"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(X(best.pos), Y(best.pos), 7, 0, Math.PI*2); ctx.fill(); ctx.stroke(); }
+    // scale bar
+    let gm = 1; while (gm*sc < 40) gm *= (gm === 1 ? 5 : 2);
+    ctx.strokeStyle = "#363636"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(12, h-12); ctx.lineTo(12 + gm*sc, h-12); ctx.stroke(); ctx.fillStyle = "#77706f"; ctx.fillText(`${gm} m`, 12, h-18);
+    // table + legend
+    $("eBody").innerHTML = VARIANTS.map(v => { const p = E.v[v.id], n = p.errs.length;
+      const mean = n ? p.errs.reduce((a,b)=>a+b,0)/n : null, max = n ? Math.max(...p.errs) : null;
+      return `<tr><td>${v.name}</td><td>${p.last==null?"–":p.last.toFixed(1)+" m"}</td><td>${mean==null?"–":mean.toFixed(1)+" m"}</td><td>${max==null?"–":max.toFixed(1)+" m"}</td><td>${p.sigma==null?"–":p.sigma.toFixed(1)+" m"}</td></tr>`; }).join("");
+  }
+  $("eLegend").innerHTML = VARIANTS.map(v => `<span><i class="sw" style="background:${v.color}"></i>${v.name}</span>`).join("") + `<span>◌ last GPS fix</span>`;
+  buildMarkButtons();
+
   // test hook (used only for automated checks)
-  window.__atlasStepTest = { S, onMotion, setCompass, render, reset };
+  window.__atlasStepTest = { S, onMotion, setCompass, render, reset, E, G, markTap, estimatorGps };
 })();
 </script>
 </body>

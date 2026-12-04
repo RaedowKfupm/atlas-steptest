@@ -17,3 +17,10 @@ Open on a phone in Safari or Chrome: https://raedowkfupm.github.io/atlas-steptes
 ## v3 (4 Dec 2026): GPS readout and leaving-the-page test
 - Test 11: browser GPS (watchPosition, high accuracy) showing accuracy radius, fix age, count, best/median accuracy, distance moved since first fix; "Mark this spot" saves named readings; GPS CSV export.
 - Test 12: records how long the page was hidden (screen locked / other app) and the distance a person could have walked in that time (1.2 m/s).
+
+## v4 (4 Dec 2026): estimator without a map (Test 13)
+- Free 2D estimate (no snapping) from steps × stride + heading, in a local frame (x = metres ahead along A → B, y = metres to the right).
+- Four combinations side by side: steps + compass, steps + gyro, steps + combined, combined + GPS (GPS converted to the local frame from the first anchor's averaged fix and compass direction; blended by inverse variance, fixes with radius > 20 m ignored).
+- Uncertainty grows 6% of distance walked, and 1.2 m per second the page was hidden.
+- Ground-truth marks (volleyball court 18 × 9, corridor 20 m, or custom): first tap sets the start; later taps measure error (or reset, if "every mark resets" is on).
+- Downloads: results CSV (error per mark per combination) and a raw JSON Lines recording of every sensor reading, for replay in the tracking library.
