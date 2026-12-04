@@ -59,7 +59,7 @@
 </head>
 <body>
 <main>
-  <header><b>ATLAS</b><span>Step tracking test · v5 (estimator)</span></header>
+  <header><b>ATLAS</b><span>Step tracking test · v6 (estimator)</span></header>
 
   <section class="card" aria-live="polite">
     <div class="hero">
@@ -182,6 +182,8 @@ C, 20, 6</textarea>
     <details style="margin:0 0 10px"><summary style="font-size:14px;cursor:pointer">Optional: exact GPS positions of the marks (from satellite view)</summary>
       <p class="hint" style="margin-top:8px">Gives the GPS row a precise reference instead of using your phone's GPS at mark A. In Google Maps, switch to satellite view, zoom in on a corner, long-press it (phone) or right-click it (computer) and copy the coordinates. One line per mark: <code>name, latitude, longitude</code>. At least A and B.</p>
       <textarea id="geoMarks" rows="4" style="width:100%;font:14px/1.4 ui-monospace,monospace;padding:8px;border-radius:10px;border:1px solid var(--line)" aria-label="Satellite coordinates of the marks" placeholder="A, 26.xxxxxx, 50.xxxxxx&#10;B, 26.xxxxxx, 50.xxxxxx"></textarea>
+      <p class="hint" style="margin-top:8px">No up-to-date satellite image? Survey the corners with your phone instead: outdoors, in Test 11 tap <b>Start GPS</b>, stand on each corner until the accuracy radius is about 5 m or less, tap <b>Mark this spot</b> and name it A, B, C or D. Then:</p>
+      <button id="geoFromGps">Use my GPS spots A, B, C, D</button>
       <p class="result" id="geoCheck">No satellite positions entered.</p>
     </details>
     <div class="row" style="margin-bottom:8px">
@@ -579,9 +581,13 @@ C, 20, 6</textarea>
   });
   $("gpsMarkBtn").addEventListener("click", () => {
     if (!G.last){ gpsStatus("No GPS fix yet. Tap Start GPS first.", true); return; }
-    const name = prompt("Name this spot (for example: hall centre, east door, window)", `Spot ${G.marks.length + 1}`);
+    const name = prompt("Name this spot (for example: hall centre, east door, window; or A, B, C, D for court corners)", `Spot ${G.marks.length + 1}`);
     if (name === null) return;
-    G.marks.push({ name, ...G.last });
+    // average the last 15 s, but only readings close to the latest one (ignores fixes from walking up to the spot)
+    const now = Date.now(); let fx = G.fixes.filter(f => now - f.t < 15000 && metresBetween(f, G.last) <= Math.max(G.last.acc, 5));
+    if (!fx.length) fx = [G.last];
+    let w = 0, lat = 0, lng = 0; fx.forEach(f => { const k = 1/(f.acc*f.acc); w += k; lat += k*f.lat; lng += k*f.lng; });
+    G.marks.push({ name: name.trim(), t: now, lat: lat/w, lng: lng/w, acc: Math.min(...fx.map(f => f.acc)), n: fx.length });
     renderGps();
   });
   $("gpsCsvBtn").addEventListener("click", () => {
@@ -687,9 +693,19 @@ C, 20, 6</textarea>
     const resid = Math.sqrt(pairs.reduce((a,p) => { const g = map(p.lat, p.lng); return a + (g.x-p.m.x)**2 + (g.y-p.m.y)**2; }, 0) / pairs.length);
     E.geoFit = {map, resid};
     const a = pairs[0], b = pairs[1], dGeo = Math.hypot(enu(b.lat,b.lng,o).e - enu(a.lat,a.lng,o).e, enu(b.lat,b.lng,o).n - enu(a.lat,a.lng,o).n), dLoc = Math.hypot(b.m.x-a.m.x, b.m.y-a.m.y);
-    $("geoCheck").textContent = `Using satellite positions. ${a.m.n}→${b.m.n}: ${dGeo.toFixed(1)} m from coordinates vs ${dLoc.toFixed(1)} m on the course` + (pairs.length > 2 ? `; fit error ${resid.toFixed(1)} m across ${pairs.length} marks.` : ".") + (Math.abs(dGeo - dLoc) > 2 ? " The distances differ by over 2 m: check the coordinates." : "");
+    $("geoCheck").textContent = `Using reference positions. ${a.m.n}→${b.m.n}: ${dGeo.toFixed(1)} m from coordinates vs ${dLoc.toFixed(1)} m on the course` + (pairs.length > 2 ? `; fit error ${resid.toFixed(1)} m across ${pairs.length} marks.` : ".") + (Math.abs(dGeo - dLoc) > 2 ? " The distances differ by over 2 m: check the coordinates." : "");
   }
   $("geoMarks").addEventListener("input", fitGeo);
+  $("geoFromGps").addEventListener("click", () => {
+    const names = E.marks.map(m => m.n.toLowerCase());
+    const use = G.marks.filter(m => names.includes(m.name.toLowerCase()));
+    if (use.length < 2){ $("geoCheck").textContent = "Mark at least two corners in Test 11 named like the course marks (A, B, …)."; return; }
+    const latest = {}; use.forEach(m => { latest[m.name.toUpperCase()] = m; });
+    $("geoMarks").value = Object.values(latest).map(m => `${m.name}, ${m.lat.toFixed(7)}, ${m.lng.toFixed(7)}`).join("\n");
+    fitGeo();
+    const worst = Math.max(...Object.values(latest).map(m => m.acc));
+    $("geoCheck").textContent += ` Worst corner accuracy: ±${Math.round(worst)} m.`;
+  });
 
   // GPS lat/lng -> local metres: satellite fit if entered, otherwise the GPS position and compass direction captured at the first anchor
   function gpsToLocal(f){

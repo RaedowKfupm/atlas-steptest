@@ -27,3 +27,7 @@ Open on a phone in Safari or Chrome: https://raedowkfupm.github.io/atlas-steptes
 
 ## v5 (4 Dec 2026): satellite reference for marks
 - Optional "exact GPS positions of the marks": paste `name, lat, lng` lines (e.g. court corners from Google Maps satellite view). The page fits rotation + offset from these to the local course frame (2+ marks; least squares with more) and reports the A→B distance check and fit error. The GPS row then uses this instead of the phone's GPS at mark A + compass direction.
+
+## v6 (4 Dec 2026): survey marks with the phone's GPS
+- "Mark this spot" now averages the last 15 s of readings near the latest fix (accuracy-weighted) instead of one reading.
+- "Use my GPS spots A, B, C, D" copies Test 11 marks named after the course marks into the reference positions (for courts newer than the satellite imagery). Shows the A→B distance check, fit error and worst corner accuracy.
