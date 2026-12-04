@@ -8,7 +8,7 @@
 <style>
   :root{
     --ink:#363636; --ink2:#474747; --muted:#77706f; --line:#dcdad7;
-    --paper:#ECEBE9; --card:#F7F6F5; --pink:#E8175D; --pinkText:#C9104F;
+    --paper:#ECEBE9; --card:#F7F6F5; --pink:#E8175D; --pinkText:#C9104F; --blue:#2F6FB3;
   }
   *{box-sizing:border-box}
   html,body{margin:0;background:var(--paper);color:var(--ink);
@@ -36,6 +36,10 @@
     padding:12px 16px;min-height:48px;cursor:pointer}
   button.primary{background:var(--pink);border-color:var(--pink);color:#fff;flex:1}
   button:focus-visible,input:focus-visible{outline:3px solid var(--pinkText);outline-offset:2px}
+  .seg{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--ink);border-radius:10px;overflow:hidden}
+  .seg button{border:0;border-radius:0;min-height:44px;padding:8px 6px;font-size:15px}
+  .seg button+button{border-left:1px solid var(--ink)}
+  .seg button[aria-pressed="true"]{background:var(--ink);color:#fff}
   input[type=number]{font:inherit;width:96px;padding:10px;border-radius:10px;border:1px solid var(--line);background:#fff}
   input[type=range]{width:100%}
   label{font-size:14px;color:var(--ink2)}
@@ -45,13 +49,17 @@
   .legend{display:flex;gap:14px;font-size:13px;color:var(--ink2);margin-top:8px;flex-wrap:wrap}
   .sw{display:inline-block;width:14px;height:4px;border-radius:2px;vertical-align:middle;margin-right:5px}
   .result{font-variant-numeric:tabular-nums;font-size:15px;margin-top:8px}
+  table.res{width:100%;border-collapse:collapse;margin-top:10px;font-size:14px;font-variant-numeric:tabular-nums;background:#fff;border-radius:10px;overflow:hidden}
+  table.res th,table.res td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right}
+  table.res th:first-child,table.res td:first-child{text-align:left}
+  table.res tr.sel td{font-weight:700}
   ol{margin:0 0 12px;padding-left:20px;font-size:14px;color:var(--ink2)}
   ol li{margin:2px 0}
 </style>
 </head>
 <body>
 <main>
-  <header><b>ATLAS</b><span>Step tracking test</span></header>
+  <header><b>ATLAS</b><span>Step tracking test · v2 (gyro)</span></header>
 
   <section class="card" aria-live="polite">
     <div class="hero">
@@ -60,14 +68,29 @@
     </div>
     <div class="stats">
       <div class="stat"><b id="dist">0.0 m</b><span>distance</span></div>
-      <div class="stat"><b id="head">–</b><span>heading</span></div>
+      <div class="stat"><b id="head">–</b><span id="headLbl">heading (combined)</span></div>
       <div class="stat"><b id="hz">–</b><span>sensor rate</span></div>
+      <div class="stat"><b id="hC">–</b><span>compass</span></div>
+      <div class="stat"><b id="hG">–</b><span>gyro</span></div>
+      <div class="stat"><b id="dCG">–</b><span>compass vs gyro</span></div>
     </div>
     <div class="row" style="margin-top:14px">
       <button class="primary" id="startBtn">Start tracking</button>
       <button id="resetBtn">Reset</button>
     </div>
     <div class="status" id="status">Hold the phone flat in front of you, like reading a map, then tap Start.</div>
+  </section>
+
+  <section class="card">
+    <h2>Direction source</h2>
+    <p class="hint">All three are recorded on every walk. This only changes which one is drawn and used for the heading above.</p>
+    <div class="seg" role="group" aria-label="Direction source">
+      <button data-mode="c" aria-pressed="false">Compass</button>
+      <button data-mode="g" aria-pressed="false">Gyro</button>
+      <button data-mode="f" aria-pressed="true">Combined</button>
+    </div>
+    <p class="hint" style="margin-top:10px"><b>Compass</b>: knows north, but steel and electronics bend it. <b>Gyro</b>: measures turns precisely, ignores magnets, slowly drifts. <b>Combined</b>: gyro for turns, compass slowly corrects drift and is ignored when it disagrees too much. Rejected compass readings so far: <b id="rej">0</b>. Gyro direction check: <b id="gyroChk">turn around once</b></p>
+    <p class="hint">Before a test, turn a full circle on the spot: the page checks the gyro turns the same way as the compass. Turning right should make both numbers go up. If the gyro goes the wrong way: <button id="flipBtn" style="min-height:36px;padding:4px 10px;font-size:14px">Flip gyro direction</button></p>
   </section>
 
   <section class="card">
@@ -86,7 +109,7 @@
 
   <section class="card">
     <h2>Test 2: How long is your stride?</h2>
-    <p class="hint">Measure a straight distance (for example 20 m with a tape, or 20 floor tiles you know the size of). Tap Reset, walk it, then enter the distance.</p>
+    <p class="hint">Measure a straight distance (for example 20 m with a tape, or floor tiles you know the size of). Tap Reset, walk it, then enter the distance.</p>
     <div class="row">
       <label for="known">Distance walked</label>
       <input type="number" id="known" inputmode="decimal" min="1" step="0.5" value="20"> <span>m</span>
@@ -97,22 +120,26 @@
 
   <section class="card">
     <h2>Test 3: Walk a loop</h2>
-    <p class="hint">Tap Reset at a marked spot, walk a rectangle around a room or corridor, and stop exactly where you started. The closer the end is to the start, the better the tracking.</p>
+    <p class="hint">Face along the corridor, tap <b>Set aisle direction</b>, then Reset. Walk a rectangle and stop exactly where you started. The table compares all three direction sources on the same walk.</p>
+    <div class="row" style="margin-bottom:10px">
+      <button id="axisBtn">Set aisle direction = where I face now</button>
+    </div>
     <canvas id="trace" height="320" aria-label="Path drawn from your steps"></canvas>
     <div class="legend">
       <span><i class="sw" style="background:#A8A7A7"></i>raw path</span>
       <span><i class="sw" style="background:#E8175D"></i>snapped to aisles</span>
+      <span id="traceMode">showing: combined</span>
     </div>
-    <div class="result" id="loopOut">End-to-start gap: raw – · snapped –</div>
-    <div class="row" style="margin-top:10px">
-      <button id="axisBtn">Set aisle direction = where I face now</button>
-    </div>
-    <p class="hint" style="margin-top:8px" id="axisOut">Aisle direction: 0° (north). Snapping rounds every step to the nearest of 4 aisle directions.</p>
+    <table class="res" aria-label="End-to-start gap by direction source">
+      <thead><tr><th>Source</th><th>Raw gap</th><th>Snapped gap</th><th>Snapped %</th></tr></thead>
+      <tbody id="resBody"></tbody>
+    </table>
+    <p class="hint" style="margin-top:8px" id="axisOut">Aisle direction not set yet: snapping uses north/east/south/west.</p>
   </section>
 
   <section class="card">
     <h2>Save the results</h2>
-    <p class="hint">Downloads every detected step with time and heading, so you can compare runs.</p>
+    <p class="hint">Downloads every detected step with all three headings and positions, so you can compare runs.</p>
     <button id="csvBtn">Download CSV</button>
   </section>
 </main>
@@ -121,37 +148,47 @@
 (() => {
   "use strict";
   const $ = id => document.getElementById(id);
+  const MODES = ["c","g","f"];
+  const NAMES = {c:"compass", g:"gyro", f:"combined"};
 
   // ---------- state ----------
   const S = {
-    running:false, steps:0, stride:0.72,
-    fast:null, slow:null, sig:0, above:false, peak:0, lastStepT:0, lastT:0,
+    running:false, listening:false, steps:0, stride:0.72,
+    fast:null, slow:null, sig:0, above:false, lastStepT:0, lastT:0,
     threshold:1.2, minStepMs:260,
-    heading:null, hx:0, hy:0, axis:0, gotOrientation:false,
-    rawPos:{x:0,y:0}, snapPos:{x:0,y:0}, rawPath:[{x:0,y:0}], snapPath:[{x:0,y:0}],
-    log:[], headings:[], spark:[], sampleTimes:[], gotMotion:false, wakeLock:null
+    // headings (degrees, 0 = north, clockwise)
+    hC:null, cx:0, cy:0, hG:null, hF:null,
+    grav:null, upSign:null, gravSamples:0, gotGyro:false, gotCompass:false,
+    disagreeT:0, rejects:0, gyroSign:1, corr:0, signChecked:false, prevHC:null,
+    mode:"f", axis:{c:0, g:0, f:0}, axisSet:false,
+    stepH:[],                         // per step: {c,g,f}
+    raw:{}, snap:{},                  // per mode: {pos, path}
+    log:[], spark:[], sampleTimes:[], gotMotion:false, wakeLock:null
   };
+  function clearPaths(){
+    MODES.forEach(m => { S.raw[m] = {pos:{x:0,y:0}, path:[{x:0,y:0}]}; S.snap[m] = {pos:{x:0,y:0}, path:[{x:0,y:0}]}; });
+  }
+  clearPaths();
 
   try {
     const st = parseFloat(localStorage.getItem("atlas_stride"));
-    if (st > 0.3 && st < 1.5) { S.stride = st; }
+    if (st > 0.3 && st < 1.5) S.stride = st;
   } catch (_) {}
-  showStride(localStorageHasStride());
-
-  function localStorageHasStride(){ try { return !!localStorage.getItem("atlas_stride"); } catch(_) { return false; } }
+  showStride(storedStride());
+  function storedStride(){ try { return !!localStorage.getItem("atlas_stride"); } catch(_) { return false; } }
 
   // ---------- helpers ----------
   const status = (msg, err=false) => { const el=$("status"); el.textContent=msg; el.classList.toggle("err", err); };
   const norm = d => ((d % 360) + 360) % 360;
+  const wrap = d => { d = norm(d); return d > 180 ? d - 360 : d; };   // -180..180
   const fmt1 = n => n.toFixed(1);
-
+  const fmtH = h => h == null ? "–" : Math.round(h) + "°";
   function showStride(calibrated){
     $("strideOut").textContent = `Stride: ${S.stride.toFixed(2)} m` + (calibrated ? " (calibrated)" : " (default)");
   }
+  function headingOf(m){ return m === "c" ? S.hC : m === "g" ? S.hG : S.hF; }
 
-  // ---------- step detection ----------
-  // Smooth the acceleration magnitude (fast filter), subtract a slow baseline (gravity),
-  // then count a step each time the signal rises above the threshold and falls back again.
+  // ---------- motion: steps + gyro ----------
   function onMotion(e){
     const a = e.accelerationIncludingGravity;
     if (!a || a.x == null) return;
@@ -159,62 +196,110 @@
     const t = performance.now();
     S.sampleTimes.push(t); if (S.sampleTimes.length > 60) S.sampleTimes.shift();
     const mag = Math.hypot(a.x, a.y, a.z);
-    if (S.fast === null){ S.fast = mag; S.slow = mag; S.lastT = t; return; }
+    if (S.fast === null){ S.fast = mag; S.slow = mag; S.lastT = t; S.grav = {x:a.x, y:a.y, z:a.z}; return; }
     const dt = Math.min(0.2, Math.max(0.001, (t - S.lastT) / 1000)); S.lastT = t;
+
+    // step signal
     S.fast += (1 - Math.exp(-dt / 0.05)) * (mag - S.fast);
     S.slow += (1 - Math.exp(-dt / 1.0)) * (mag - S.slow);
     S.sig = S.fast - S.slow;
 
+    // gravity direction (smoothed) for turning rotation into "turning left/right"
+    const kg = 1 - Math.exp(-dt / 0.3);
+    S.grav.x += kg * (a.x - S.grav.x); S.grav.y += kg * (a.y - S.grav.y); S.grav.z += kg * (a.z - S.grav.z);
+    S.gravSamples++;
+
+    // gyro: yaw rate = rotation rate projected on the vertical axis
+    const r = e.rotationRate;
+    if (r && r.alpha != null && S.gravSamples > 20){
+      const gm = Math.hypot(S.grav.x, S.grav.y, S.grav.z) || 1;
+      const ux = S.grav.x/gm, uy = S.grav.y/gm, uz = S.grav.z/gm;
+      // Browsers differ in the sign of gravity; fix it once while the phone is held roughly flat
+      if (S.upSign === null && Math.abs(uz) > 0.6) S.upSign = Math.sign(uz) || 1;
+      if (S.upSign !== null){
+        S.gotGyro = true;
+        const proj = (r.beta||0)*ux + (r.gamma||0)*uy + (r.alpha||0)*uz;   // deg/s about vertical
+        const yawRate = -proj * S.upSign * S.gyroSign;                      // clockwise positive, like a compass
+        // Browsers also differ in rotation sign: check it once against the compass during real turns
+        if (S.hC != null){
+          if (S.prevHC != null && Math.abs(yawRate) > 40) S.corr += wrap(S.hC - S.prevHC) * yawRate * dt;
+          S.prevHC = S.hC;
+          if (!S.signChecked && Math.abs(S.corr) > 300){
+            S.signChecked = true;
+            if (S.corr < 0){ S.gyroSign *= -1; S.hG = S.hC; S.hF = S.hC; status("Gyro direction auto-corrected for this phone. Reset and walk again."); }
+            $("gyroChk").textContent = "checked ✓";
+          }
+        }
+        if (S.hG === null){ const start = S.hC != null ? S.hC : 0; S.hG = start; S.hF = start; }
+        S.hG = norm(S.hG + yawRate * dt);
+        S.hF = norm(S.hF + yawRate * dt);
+        // combined: compass slowly corrects drift, but only when it agrees with the gyro
+        if (S.hC != null){
+          const d = wrap(S.hC - S.hF);
+          if (Math.abs(d) < 35){ S.hF = norm(S.hF + d * (1 - Math.exp(-dt / 4))); S.disagreeT = 0; }
+          else {
+            S.disagreeT += dt;
+            if (S.disagreeT > 8){ S.hF = S.hC; S.disagreeT = 0; }   // long, steady disagreement: trust compass again
+            if (S.disagreeT === dt) S.rejects++;
+          }
+        }
+      }
+    }
+
+    // step detection
     let stepped = false;
     if (S.running){
-      if (!S.above && S.sig > S.threshold){ S.above = true; S.peak = S.sig; }
-      else if (S.above){
-        S.peak = Math.max(S.peak, S.sig);
-        if (S.sig < S.threshold * 0.3){
-          S.above = false;
-          if (t - S.lastStepT >= S.minStepMs){ S.lastStepT = t; onStep(t); stepped = true; }
-        }
+      if (!S.above && S.sig > S.threshold){ S.above = true; }
+      else if (S.above && S.sig < S.threshold * 0.3){
+        S.above = false;
+        if (t - S.lastStepT >= S.minStepMs){ S.lastStepT = t; onStep(t); stepped = true; }
       }
     }
     S.spark.push({t, v:S.sig, s:stepped});
     while (S.spark.length && t - S.spark[0].t > 6000) S.spark.shift();
   }
 
+  function advance(m, h){
+    const rad = h * Math.PI / 180;
+    const rp = S.raw[m].pos, np = {x:rp.x + S.stride*Math.sin(rad), y:rp.y - S.stride*Math.cos(rad)};
+    S.raw[m].pos = np; S.raw[m].path.push(np);
+    const sn = norm(S.axis[m] + Math.round((h - S.axis[m]) / 90) * 90), srad = sn * Math.PI / 180;
+    const sp = S.snap[m].pos, ns = {x:sp.x + S.stride*Math.sin(srad), y:sp.y - S.stride*Math.cos(srad)};
+    S.snap[m].pos = ns; S.snap[m].path.push(ns);
+  }
+
   function onStep(t){
     S.steps++;
-    const h = S.heading == null ? 0 : S.heading;
-    const rad = h * Math.PI / 180;
-    S.rawPos = {x:S.rawPos.x + S.stride*Math.sin(rad), y:S.rawPos.y - S.stride*Math.cos(rad)};
-    const snapped = norm(S.axis + Math.round((h - S.axis) / 90) * 90);
-    const srad = snapped * Math.PI / 180;
-    S.snapPos = {x:S.snapPos.x + S.stride*Math.sin(srad), y:S.snapPos.y - S.stride*Math.cos(srad)};
-    S.rawPath.push({...S.rawPos}); S.snapPath.push({...S.snapPos});
-    S.headings.push(h);
-    S.log.push({t:Math.round(t), step:S.steps, heading:S.heading == null ? "" : h.toFixed(1), snapped:snapped.toFixed(0),
-      x:S.rawPos.x.toFixed(2), y:S.rawPos.y.toFixed(2), sx:S.snapPos.x.toFixed(2), sy:S.snapPos.y.toFixed(2)});
+    const h = {};
+    MODES.forEach(m => { const v = headingOf(m); h[m] = v == null ? (S.hC != null ? S.hC : 0) : v; });
+    S.stepH.push(h);
+    MODES.forEach(m => advance(m, h[m]));
+    S.log.push({t:Math.round(t), step:S.steps, c:h.c.toFixed(1), g:h.g.toFixed(1), f:h.f.toFixed(1),
+      fx:S.raw.f.pos.x.toFixed(2), fy:S.raw.f.pos.y.toFixed(2), fsx:S.snap.f.pos.x.toFixed(2), fsy:S.snap.f.pos.y.toFixed(2)});
     if (navigator.vibrate) { try { navigator.vibrate(15); } catch(_){} }
     render();
   }
 
-  // ---------- heading ----------
-  function setHeading(deg){
+  function rebuild(){
+    clearPaths();
+    S.stepH.forEach(h => MODES.forEach(m => advance(m, h[m])));
+    render();
+  }
+
+  // ---------- compass ----------
+  function setCompass(deg){
     if (deg == null || isNaN(deg)) return;
-    S.gotOrientation = true;
+    S.gotCompass = true;
     const r = deg * Math.PI / 180;
-    // circular smoothing so 359° -> 1° does not jump
-    S.hx += 0.25 * (Math.sin(r) - S.hx);
-    S.hy += 0.25 * (Math.cos(r) - S.hy);
-    S.heading = norm(Math.atan2(S.hx, S.hy) * 180 / Math.PI);
+    S.cx += 0.25 * (Math.sin(r) - S.cx);
+    S.cy += 0.25 * (Math.cos(r) - S.cy);
+    S.hC = norm(Math.atan2(S.cx, S.cy) * 180 / Math.PI);
   }
-  function onOrientationIOS(e){
-    if (typeof e.webkitCompassHeading === "number") setHeading(e.webkitCompassHeading);
-  }
-  function onOrientationAbs(e){
-    if (e.alpha != null) setHeading(360 - e.alpha);
-  }
+  function onOrientationIOS(e){ if (typeof e.webkitCompassHeading === "number") setCompass(e.webkitCompassHeading); }
+  function onOrientationAbs(e){ S.absSeen = true; if (e.alpha != null) setCompass(360 - e.alpha); }
   function onOrientationFallback(e){
-    if (typeof e.webkitCompassHeading === "number") return; // handled by iOS listener
-    if (e.absolute && e.alpha != null && !S.absSeen) setHeading(360 - e.alpha);
+    if (typeof e.webkitCompassHeading === "number" || S.absSeen) return;
+    if (e.absolute && e.alpha != null) setCompass(360 - e.alpha);
   }
 
   // ---------- start / reset ----------
@@ -231,17 +316,12 @@
       if (res.some(r => r !== "granted")){
         status("Motion access was denied. On iPhone: close this tab, open the page again and tap Allow.", true); return;
       }
-    } catch (err){
-      status("Could not ask for motion access: " + err.message, true); return;
-    }
+    } catch (err){ status("Could not ask for motion access: " + err.message, true); return; }
     if (!S.listening){
       window.addEventListener("devicemotion", onMotion);
       window.addEventListener("deviceorientation", onOrientationIOS);
-      if ("ondeviceorientationabsolute" in window){
-        window.addEventListener("deviceorientationabsolute", e => { S.absSeen = true; onOrientationAbs(e); });
-      } else {
-        window.addEventListener("deviceorientation", onOrientationFallback);
-      }
+      if ("ondeviceorientationabsolute" in window) window.addEventListener("deviceorientationabsolute", onOrientationAbs);
+      window.addEventListener("deviceorientation", onOrientationFallback);
       S.listening = true;
     }
     S.running = true;
@@ -250,39 +330,24 @@
     requestWake();
     setTimeout(() => {
       if (!S.gotMotion) status("No motion data yet. Open this page directly in Safari or Chrome, not inside WhatsApp or Instagram. Laptops have no motion sensors.", true);
-      else if (!S.gotOrientation) status("Steps work, but no compass data. Heading and the loop test will not be accurate on this browser.", true);
+      else if (!S.gotGyro && !S.gotCompass) status("Steps work, but no gyro or compass data on this browser. Direction will not be accurate.", true);
+      else if (!S.gotGyro) status("Steps and compass work, but no gyro data: Gyro and Combined fall back to the compass.", true);
+      else if (!S.gotCompass) status("Steps and gyro work, but no compass: directions are relative to where you started.", true);
     }, 2500);
   }
 
   function reset(){
-    S.steps = 0; S.rawPos = {x:0,y:0}; S.snapPos = {x:0,y:0};
-    S.rawPath = [{x:0,y:0}]; S.snapPath = [{x:0,y:0}]; S.log = []; S.headings = [];
+    S.steps = 0; S.stepH = []; S.log = []; clearPaths();
+    // Restart the gyro from the current compass reading so all three begin aligned
+    if (S.hC != null && S.hG != null){ S.hG = S.hC; S.hF = S.hC; }
     render();
   }
 
-  // Redraw the whole walk with the current stride and aisle direction
-  function rebuild(){
-    let r = {x:0,y:0}, q = {x:0,y:0};
-    S.rawPath = [{x:0,y:0}]; S.snapPath = [{x:0,y:0}];
-    S.headings.forEach(h => {
-      const rad = h*Math.PI/180, sn = norm(S.axis + Math.round((h - S.axis)/90)*90), srad = sn*Math.PI/180;
-      r = {x:r.x + S.stride*Math.sin(rad), y:r.y - S.stride*Math.cos(rad)};
-      q = {x:q.x + S.stride*Math.sin(srad), y:q.y - S.stride*Math.cos(srad)};
-      S.rawPath.push(r); S.snapPath.push(q);
-    });
-    S.rawPos = {...r}; S.snapPos = {...q};
-    render();
-  }
-
-  async function requestWake(){
-    try { if ("wakeLock" in navigator) S.wakeLock = await navigator.wakeLock.request("screen"); } catch(_){}
-  }
+  async function requestWake(){ try { if ("wakeLock" in navigator) S.wakeLock = await navigator.wakeLock.request("screen"); } catch(_){} }
   function releaseWake(){ try { S.wakeLock && S.wakeLock.release(); } catch(_){} S.wakeLock = null; }
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && S.running) requestWake();
-  });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && S.running) requestWake(); });
 
-  // ---------- calibration / axis ----------
+  // ---------- controls ----------
   $("calBtn").addEventListener("click", () => {
     const d = parseFloat($("known").value);
     if (!(d > 0)) { status("Enter the distance you walked in metres.", true); return; }
@@ -295,25 +360,41 @@
     status(`Stride set to ${st.toFixed(2)} m from ${S.steps} steps over ${d} m.`);
     rebuild();
   });
+
   $("axisBtn").addEventListener("click", () => {
-    if (S.heading == null){ status("No compass reading yet. Tap Start first.", true); return; }
-    S.axis = S.heading;
-    $("axisOut").textContent = `Aisle direction: ${Math.round(S.axis)}°. Snapping rounds every step to the nearest of 4 aisle directions.`;
+    if (S.hC == null && S.hG == null){ status("No direction reading yet. Tap Start first.", true); return; }
+    MODES.forEach(m => { const v = headingOf(m); S.axis[m] = v == null ? (S.hC || 0) : v; });
+    S.axisSet = true;
+    $("axisOut").textContent = `Aisle direction set: compass ${fmtH(S.axis.c)}, gyro ${fmtH(S.axis.g)}, combined ${fmtH(S.axis.f)}. Snapping rounds every step to the nearest of 4 aisle directions.`;
     rebuild();
   });
 
-  // ---------- CSV ----------
+  document.querySelectorAll(".seg button").forEach(b => b.addEventListener("click", () => {
+    S.mode = b.dataset.mode;
+    document.querySelectorAll(".seg button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    $("headLbl").textContent = `heading (${NAMES[S.mode]})`;
+    $("traceMode").textContent = `showing: ${NAMES[S.mode]}`;
+    render();
+  }));
+
   $("csvBtn").addEventListener("click", () => {
     if (!S.log.length){ status("No steps recorded yet.", true); return; }
-    const head = "time_ms,step,heading_deg,snapped_deg,raw_x_m,raw_y_m,snap_x_m,snap_y_m,stride_m,threshold";
-    const rows = S.log.map(r => [r.t,r.step,r.heading,r.snapped,r.x,r.y,r.sx,r.sy,S.stride.toFixed(2),S.threshold].join(","));
-    const blob = new Blob([head + "\n" + rows.join("\n")], {type:"text/csv"});
+    const head = "time_ms,step,heading_compass,heading_gyro,heading_combined,combined_raw_x_m,combined_raw_y_m,combined_snap_x_m,combined_snap_y_m,stride_m,threshold";
+    const rows = S.log.map(r => [r.t,r.step,r.c,r.g,r.f,r.fx,r.fy,r.fsx,r.fsy,S.stride.toFixed(2),S.threshold].join(","));
+    const gaps = MODES.map(m => `# ${NAMES[m]}: raw gap ${Math.hypot(S.raw[m].pos.x,S.raw[m].pos.y).toFixed(2)} m, snapped gap ${Math.hypot(S.snap[m].pos.x,S.snap[m].pos.y).toFixed(2)} m`).join("\n");
+    const blob = new Blob([head + "\n" + rows.join("\n") + "\n" + gaps + "\n"], {type:"text/csv"});
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = `atlas-steps-${new Date().toISOString().slice(0,19).replace(/[:T]/g,"-")}.csv`;
     document.body.appendChild(a); a.click(); a.remove();
   });
 
+  $("flipBtn").addEventListener("click", () => {
+    S.gyroSign *= -1; S.signChecked = true;
+    if (S.hC != null){ S.hG = S.hC; S.hF = S.hC; }
+    $("gyroChk").textContent = "flipped manually";
+    status("Gyro direction flipped. Turn right: the gyro number should go up.");
+  });
   $("startBtn").addEventListener("click", start);
   $("resetBtn").addEventListener("click", reset);
   $("thr").addEventListener("input", e => { S.threshold = parseFloat(e.target.value); $("thrVal").textContent = S.threshold.toFixed(1); });
@@ -350,47 +431,48 @@
   function drawTrace(){
     const {ctx, w, h} = sizeCanvas($("trace"));
     ctx.clearRect(0,0,w,h);
-    const pts = S.rawPath.concat(S.snapPath);
+    const raw = S.raw[S.mode], snap = S.snap[S.mode];
+    const pts = raw.path.concat(snap.path);
     let minX=-2,maxX=2,minY=-2,maxY=2;
     pts.forEach(p => { minX=Math.min(minX,p.x); maxX=Math.max(maxX,p.x); minY=Math.min(minY,p.y); maxY=Math.max(maxY,p.y); });
     const pad = 24, sc = Math.min((w-2*pad)/(maxX-minX), (h-2*pad)/(maxY-minY));
     const ox = (w - (maxX-minX)*sc)/2 - minX*sc, oy = (h - (maxY-minY)*sc)/2 - minY*sc;
     const X = p => ox + p.x*sc, Y = p => oy + p.y*sc;
-    // 1 m grid marker
     ctx.fillStyle = "#77706f"; ctx.font = "12px system-ui";
-    const meter = sc; let gridM = 1; while (gridM*meter < 40) gridM *= (gridM === 1 ? 5 : 2);
+    let gridM = 1; while (gridM*sc < 40) gridM *= (gridM === 1 ? 5 : 2);
     ctx.strokeStyle = "#363636"; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(12, h-12); ctx.lineTo(12 + gridM*meter, h-12); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(12, h-12); ctx.lineTo(12 + gridM*sc, h-12); ctx.stroke();
     ctx.fillText(`${gridM} m`, 12, h-18);
-    ctx.fillText("N ↑", w-34, 18);
+    ctx.fillText(S.mode === "g" && !S.gotCompass ? "relative" : "N ↑", w-50, 18);
     const line = (path, color, width) => { ctx.strokeStyle=color; ctx.lineWidth=width; ctx.lineJoin="round"; ctx.beginPath();
       path.forEach((p,i) => i ? ctx.lineTo(X(p),Y(p)) : ctx.moveTo(X(p),Y(p))); ctx.stroke(); };
-    line(S.rawPath, "#A8A7A7", 2);
-    line(S.snapPath, "#E8175D", 3);
-    // start + current
+    line(raw.path, "#A8A7A7", 2);
+    line(snap.path, "#E8175D", 3);
     ctx.fillStyle = "#363636"; ctx.beginPath(); ctx.arc(X({x:0,y:0}), Y({x:0,y:0}), 6, 0, Math.PI*2); ctx.fill();
     ctx.fillText("start", X({x:0,y:0}) + 9, Y({x:0,y:0}) + 4);
     ctx.fillStyle = "#E8175D"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(X(S.snapPos), Y(S.snapPos), 7, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(X(snap.pos), Y(snap.pos), 7, 0, Math.PI*2); ctx.fill(); ctx.stroke();
   }
 
   function render(){
     $("steps").firstChild.nodeValue = String(S.steps);
     $("dist").textContent = fmt1(S.steps * S.stride) + " m";
-    if (S.steps > 1){
-      const rg = Math.hypot(S.rawPos.x, S.rawPos.y), sg = Math.hypot(S.snapPos.x, S.snapPos.y);
-      const walked = S.steps * S.stride;
-      $("loopOut").textContent = `End-to-start gap: raw ${fmt1(rg)} m · snapped ${fmt1(sg)} m (after ${fmt1(walked)} m walked, ${(sg/walked*100).toFixed(0)}% error)`;
-    } else {
-      $("loopOut").textContent = "End-to-start gap: raw – · snapped –";
-    }
+    const walked = S.steps * S.stride;
+    $("resBody").innerHTML = MODES.map(m => {
+      const rg = Math.hypot(S.raw[m].pos.x, S.raw[m].pos.y), sg = Math.hypot(S.snap[m].pos.x, S.snap[m].pos.y);
+      const pct = walked > 0 ? (sg / walked * 100).toFixed(0) + "%" : "–";
+      return `<tr class="${m === S.mode ? "sel" : ""}"><td>${NAMES[m]}</td><td>${S.steps > 1 ? fmt1(rg) + " m" : "–"}</td><td>${S.steps > 1 ? fmt1(sg) + " m" : "–"}</td><td>${S.steps > 1 ? pct : "–"}</td></tr>`;
+    }).join("");
   }
 
   function frame(){
-    if (S.heading != null){
-      $("head").textContent = Math.round(S.heading) + "°";
-      $("needle").style.transform = `rotate(${S.heading}deg)`;
-    }
+    const h = headingOf(S.mode);
+    $("head").textContent = fmtH(h);
+    if (h != null) $("needle").style.transform = `rotate(${h}deg)`;
+    $("hC").textContent = fmtH(S.hC);
+    $("hG").textContent = fmtH(S.hG);
+    $("dCG").textContent = (S.hC != null && S.hG != null) ? Math.round(Math.abs(wrap(S.hC - S.hG))) + "°" : "–";
+    $("rej").textContent = String(S.rejects);
     if (S.sampleTimes.length > 10){
       const ts = S.sampleTimes, hz = (ts.length-1) / ((ts[ts.length-1] - ts[0]) / 1000);
       $("hz").textContent = Math.round(hz) + " Hz";
@@ -402,7 +484,7 @@
   requestAnimationFrame(frame);
 
   // test hook (used only for automated checks)
-  window.__atlasStepTest = { S, onMotion, setHeading, render };
+  window.__atlasStepTest = { S, onMotion, setCompass, render, reset };
 })();
 </script>
 </body>
