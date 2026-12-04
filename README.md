@@ -24,3 +24,6 @@ Open on a phone in Safari or Chrome: https://raedowkfupm.github.io/atlas-steptes
 - Uncertainty grows 6% of distance walked, and 1.2 m per second the page was hidden.
 - Ground-truth marks (volleyball court 18 × 9, corridor 20 m, or custom): first tap sets the start; later taps measure error (or reset, if "every mark resets" is on).
 - Downloads: results CSV (error per mark per combination) and a raw JSON Lines recording of every sensor reading, for replay in the tracking library.
+
+## v5 (4 Dec 2026): satellite reference for marks
+- Optional "exact GPS positions of the marks": paste `name, lat, lng` lines (e.g. court corners from Google Maps satellite view). The page fits rotation + offset from these to the local course frame (2+ marks; least squares with more) and reports the A→B distance check and fit error. The GPS row then uses this instead of the phone's GPS at mark A + compass direction.

@@ -59,7 +59,7 @@
 </head>
 <body>
 <main>
-  <header><b>ATLAS</b><span>Step tracking test · v4 (estimator)</span></header>
+  <header><b>ATLAS</b><span>Step tracking test · v5 (estimator)</span></header>
 
   <section class="card" aria-live="polite">
     <div class="hero">
@@ -179,6 +179,11 @@
     <textarea id="customMarks" rows="4" style="display:none;width:100%;font:14px/1.4 ui-monospace,monospace;padding:8px;border-radius:10px;border:1px solid var(--line);margin-bottom:10px" aria-label="Custom marks, one per line: name, metres ahead, metres to the right">A, 0, 0
 B, 20, 0
 C, 20, 6</textarea>
+    <details style="margin:0 0 10px"><summary style="font-size:14px;cursor:pointer">Optional: exact GPS positions of the marks (from satellite view)</summary>
+      <p class="hint" style="margin-top:8px">Gives the GPS row a precise reference instead of using your phone's GPS at mark A. In Google Maps, switch to satellite view, zoom in on a corner, long-press it (phone) or right-click it (computer) and copy the coordinates. One line per mark: <code>name, latitude, longitude</code>. At least A and B.</p>
+      <textarea id="geoMarks" rows="4" style="width:100%;font:14px/1.4 ui-monospace,monospace;padding:8px;border-radius:10px;border:1px solid var(--line)" aria-label="Satellite coordinates of the marks" placeholder="A, 26.xxxxxx, 50.xxxxxx&#10;B, 26.xxxxxx, 50.xxxxxx"></textarea>
+      <p class="result" id="geoCheck">No satellite positions entered.</p>
+    </details>
     <div class="row" style="margin-bottom:8px">
       <button id="eAxisBtn">Set direction (facing A → B)</button>
       <button id="eRecBtn">Start recording</button>
@@ -646,7 +651,7 @@ C, 20, 6</textarea>
     E.marks.forEach(m => { const b = document.createElement("button"); b.textContent = "I'm at " + m.n; b.addEventListener("click", () => markTap(m)); $("eMarkBtns").appendChild(b); });
     renderE();
   }
-  $("course").addEventListener("change", () => { $("customMarks").style.display = $("course").value === "custom" ? "block" : "none"; buildMarkButtons(); });
+  $("course").addEventListener("change", () => { $("customMarks").style.display = $("course").value === "custom" ? "block" : "none"; buildMarkButtons(); fitGeo(); });
   $("customMarks").addEventListener("input", buildMarkButtons);
 
   function localStep(v, h){
@@ -662,8 +667,33 @@ C, 20, 6</textarea>
     renderE();
   }
 
-  // GPS lat/lng -> local metres, using the GPS position and compass direction captured at the first anchor
+  // ---- satellite reference: fit rotation + offset from (lat,lng) of marks to their local positions ----
+  E.geoFit = null;
+  function enu(lat, lng, o){ return {e:(lng - o.lng) * 111320 * Math.cos(o.lat * Math.PI / 180), n:(lat - o.lat) * 111320}; }
+  function fitGeo(){
+    E.geoFit = null;
+    const lines = $("geoMarks").value.split("\n").map(l => l.split(",").map(x => x.trim())).filter(p => p.length >= 3 && p[0] && !isNaN(+p[1]) && !isNaN(+p[2]));
+    const pairs = lines.map(p => ({m:E.marks.find(m => m.n.toLowerCase() === p[0].toLowerCase()), lat:+p[1], lng:+p[2]})).filter(p => p.m);
+    if (pairs.length < 2){ $("geoCheck").textContent = lines.length ? "Need at least two marks whose names match the course (A, B, …)." : "No satellite positions entered."; return; }
+    const o = {lat:pairs[0].lat, lng:pairs[0].lng};
+    const P = pairs.map(p => enu(p.lat, p.lng, o));                  // east, north (metres)
+    const Q = pairs.map(p => ({x:p.m.x, y:-p.m.y}));                // local with y up (left-handed fix)
+    const pc = {e:P.reduce((a,p)=>a+p.e,0)/P.length, n:P.reduce((a,p)=>a+p.n,0)/P.length};
+    const qc = {x:Q.reduce((a,q)=>a+q.x,0)/Q.length, y:Q.reduce((a,q)=>a+q.y,0)/Q.length};
+    let sxx = 0, sxy = 0;
+    P.forEach((p,i) => { const px = p.e - pc.e, py = p.n - pc.n, qx = Q[i].x - qc.x, qy = Q[i].y - qc.y; sxx += px*qx + py*qy; sxy += px*qy - py*qx; });
+    const th = Math.atan2(sxy, sxx), c = Math.cos(th), sn = Math.sin(th);
+    const map = (lat, lng) => { const p = enu(lat, lng, o), px = p.e - pc.e, py = p.n - pc.n; const qx = c*px - sn*py + qc.x, qy = sn*px + c*py + qc.y; return {x:qx, y:-qy}; };
+    const resid = Math.sqrt(pairs.reduce((a,p) => { const g = map(p.lat, p.lng); return a + (g.x-p.m.x)**2 + (g.y-p.m.y)**2; }, 0) / pairs.length);
+    E.geoFit = {map, resid};
+    const a = pairs[0], b = pairs[1], dGeo = Math.hypot(enu(b.lat,b.lng,o).e - enu(a.lat,a.lng,o).e, enu(b.lat,b.lng,o).n - enu(a.lat,a.lng,o).n), dLoc = Math.hypot(b.m.x-a.m.x, b.m.y-a.m.y);
+    $("geoCheck").textContent = `Using satellite positions. ${a.m.n}→${b.m.n}: ${dGeo.toFixed(1)} m from coordinates vs ${dLoc.toFixed(1)} m on the course` + (pairs.length > 2 ? `; fit error ${resid.toFixed(1)} m across ${pairs.length} marks.` : ".") + (Math.abs(dGeo - dLoc) > 2 ? " The distances differ by over 2 m: check the coordinates." : "");
+  }
+  $("geoMarks").addEventListener("input", fitGeo);
+
+  // GPS lat/lng -> local metres: satellite fit if entered, otherwise the GPS position and compass direction captured at the first anchor
   function gpsToLocal(f){
+    if (E.geoFit) return E.geoFit.map(f.lat, f.lng);
     const o = E.gpsOrigin; if (!o) return null;
     const north = (f.lat - o.lat) * 111320, east = (f.lng - o.lng) * 111320 * Math.cos(o.lat * Math.PI / 180);
     const bearing = Math.atan2(east, north), dist = Math.hypot(east, north);
@@ -678,7 +708,7 @@ C, 20, 6</textarea>
     return {lat:lat/w, lng:lng/w, acc:Math.min(...fx.map(f => f.acc))};
   }
   function estimatorGps(f){
-    if (!E.anchored || !E.gpsOrigin || f.acc > GPS_MAX_ACC) return;
+    if (!E.anchored || (!E.gpsOrigin && !E.geoFit) || f.acc > GPS_MAX_ACC) return;
     const g = gpsToLocal(f); E.lastGpsLocal = {...g, acc:f.acc};
     VARIANTS.filter(v => v.gps).forEach(v => {
       const p = E.v[v.id]; const s2 = p.sigma*p.sigma, r2 = f.acc*f.acc, k = s2 / (s2 + r2);
@@ -714,7 +744,7 @@ C, 20, 6</textarea>
       E.anchored = true;
       const g = recentGps();
       if (g) E.gpsOrigin = {lat:g.lat, lng:g.lng, mx:m.x, my:m.y};
-      eStatus(`Start set at ${m.n}. ` + (g ? `GPS origin set (±${Math.round(g.acc)} m).` : "No good GPS fix yet: the GPS row will behave like Combined until one arrives at a later anchor.") + " Walk to the next mark.");
+      eStatus(`Start set at ${m.n}. ` + (E.geoFit ? "GPS row uses your satellite positions." : g ? `GPS origin set from your phone (±${Math.round(g.acc)} m).` : "No good GPS fix yet: the GPS row will behave like Combined until one arrives at a later anchor.") + " Walk to the next mark.");
     } else {
       if (anchorNow && !E.gpsOrigin){ const g = recentGps(); if (g) E.gpsOrigin = {lat:g.lat, lng:g.lng, mx:m.x, my:m.y}; }
       const f = E.v.f.last;
@@ -732,7 +762,7 @@ C, 20, 6</textarea>
   });
   $("eRecBtn").addEventListener("click", () => {
     REC.on = !REC.on;
-    if (REC.on){ REC.rows = [{t:Math.round(performance.now()), k:"meta", stride:S.stride, threshold:S.threshold, course:$("course").value, marks:E.marks, ua:navigator.userAgent}]; }
+    if (REC.on){ REC.rows = [{t:Math.round(performance.now()), k:"meta", stride:S.stride, threshold:S.threshold, course:$("course").value, marks:E.marks, geoMarks:$("geoMarks").value, ua:navigator.userAgent}]; }
     $("eRecBtn").textContent = REC.on ? "Stop recording" : "Start recording";
     eStatus(REC.on ? "Recording every sensor reading." : `Recording stopped: ${REC.rows.length} readings. Download it below.`);
   });
